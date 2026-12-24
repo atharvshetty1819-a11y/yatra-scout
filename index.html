@@ -81,16 +81,43 @@ meter{width:100%}
 <script>
 const $=id=>document.getElementById(id);
 let history=[],busy=false;
-const ready=window.claude?claude.use("sample"):Promise.resolve(null);
+const ready=(async()=>{
+  try{
+    if(typeof window.claude?.use==="function"){
+      const sample=await Promise.race([window.claude.use("sample"),new Promise(r=>setTimeout(r,4000,null))]);
+      if(typeof sample==="function")return sample;
+    }
+  }catch(e){}
+  return null;
+})();
 const RULES=`You are Yatra Scout, an agent helping people in India gain exposure through events, summits, hackathons, conferences and internships while travelling cheaply.
 Search the web. List up to 4 real opportunities that are still open or recur yearly. For each: name, place, dates and deadline, fee, any travel or stay funding, who is eligible, and the official link. Say "not confirmed" for anything you cannot verify; never invent. Then give a rupee travel estimate for the best one (transport, stay, food), clearly marked as an estimate, say if it exceeds the budget, and give 2 next steps. Warn about pay-to-attend events of doubtful value. Plain text only, no markdown, under 550 words.
 If the best one is outside their city, add a "Before you go" section: how to get there and when to book, safe places to stay near the venue, local transport, documents to carry (college ID, invite letter, government ID, permission letters; passport and visa if abroad), packing for that place and season, safety (share the itinerary with family, emergency number 112 in India, arrive in daylight) and common scams. Give more detail to a first-time solo traveller. If they are under 18, tell them to involve a parent.`;
+const DEMO=[
+{k:/sport|cricket|fitness/i,field:"Sports management",name:"FICCI TURF, business of sports summit",place:"New Delhi",when:"Last edition 20 Nov 2026. Watch for the next one in late 2027.",fee:"Student entry and fee not confirmed. Ask the organisers.",url:"https://turf.ficci.in",lo:3500,hi:8000},
+{k:/\bai\b|tech|research|comput|robot|hack/i,field:"AI and tech",name:"Smart India Hackathon",place:"Nodal centres across India",when:"Yearly. The 2026 idea round has closed, so prepare for the next cycle.",fee:"You enter through your college’s internal hackathon. Travel support not confirmed.",url:"https://www.sih.gov.in",lo:3000,hi:7000},
+{k:/business|entrepreneur|start.?up|financ|market/i,field:"Business",name:"E-Summit, IIT Bombay",place:"Mumbai",when:"Last edition 12–13 Dec 2026. Watch for the next one in late 2027.",fee:"Check the current pass price on the official site.",url:"https://www.ecell.in/esummit/",lo:3000,hi:7000},
+{k:/act(ing|or)|film|cinema|theatre|design|creative/i,field:"Acting and film",name:"International Film Festival of India (IFFI)",place:"Goa",when:"Last edition 20–28 Nov 2026. It is usually held each November.",fee:"Student delegate registration was free. Check age rules and this year’s terms.",url:"https://iffigoa.org",lo:3500,hi:8000}];
+function demo(shown){
+  $("log").textContent="";$("more").style.display="none";add(shown,"me");
+  const field=$("field").value,budget=Number($("budget").value),city=$("city").value.toLowerCase();
+  let list=DEMO.filter(d=>d.k.test(field));
+  $("status").textContent="Demo mode: these are saved sample picks, not a live search. Details were checked in December 2026.";
+  if(!list.length){list=DEMO;add("No sample matches that field exactly, so here is one from each area.")}
+  list.forEach(d=>{
+    const local=city.includes(d.place.toLowerCase()),lo=local?300:d.lo,hi=local?1500:d.hi;
+    const fit=budget>=hi?"Fits your budget.":budget>=lo?"Possible if you book early and pick the cheapest options.":`Likely over budget by at least ₹${(lo-budget).toLocaleString("en-IN")}. Look for online rounds or travel support.`;
+    const card=add(`${d.field}: ${d.name}\nWhere: ${d.place}\nWhen: ${d.when}\nEntry: ${d.fee}\nRough trip cost: ₹${lo.toLocaleString("en-IN")} to ₹${hi.toLocaleString("en-IN")} (travel, stay and food, not live fares, entry fee extra). ${fit}`);
+    const a=el("a","Official website");a.href=d.url;a.target="_blank";a.rel="noopener";card.append(a)});
+  add("Before you go: confirm dates on the official site, book trains early, stay near the venue, carry your college ID and any invite, share your plan with family and save 112 for emergencies. If you are under 18, plan this with a parent.");
+  $("log").scrollIntoView({behavior:"smooth"});
+}
 function add(text,cls){const d=document.createElement("div");d.className="msg "+(cls||"");d.textContent=text;$("log").append(d);return d}
 async function run(prompt,shown){
   if(busy)return;busy=true;$("go").disabled=$("ask").disabled=true;
   $("status").textContent="";
   const sample=await ready;
-  if(!sample){$("status").textContent="The agent isn’t available in this view. Open the page on claude.ai while signed in.";done();return}
+  if(!sample){demo(shown);done();return}
   add(shown,"me");const out=add("Searching. This can take a minute…");
   try{
     const lim=await sample.limits();
@@ -100,7 +127,12 @@ async function run(prompt,shown){
     (res.sources||[]).slice(0,6).forEach(s=>{if(!/^https?:\/\//.test(s.url))return;const a=document.createElement("a");a.href=s.url;a.target="_blank";a.rel="noopener";a.textContent=s.title||s.url;out.append(a)});
     history.push({role:"user",content:prompt},{role:"assistant",content:res.text});
     $("more").style.display="flex";$("q").value="";
-  }catch(e){out.remove();$("status").textContent=e.code==="rate_limited"?"Usage limit reached. Wait a bit, then try again.":"That search didn’t finish. Press the button to try again."}
+  }catch(e){
+    out.remove();
+    const why=e?.code==="rate_limited"?"Usage limit reached.":"The live search didn’t finish.";
+    if(!history.length){demo(shown);$("status").textContent=why+" Showing saved sample picks instead, checked in December 2026."}
+    else $("status").textContent=why+" Try your question again in a bit.";
+  }
   done();
 }
 function done(){busy=false;$("go").disabled=$("ask").disabled=false}
